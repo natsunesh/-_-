@@ -1,0 +1,110 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Microsoft.Extensions.Logging;
+
+public class FitnessMetric
+{
+    public string UserId { get; set; }      // ID пользователя 
+    public double DistanceKm { get; set; }  // Пробег (км)
+    public uint Checksum { get; set; }      // Контрольная сумма 
+    
+    public FitnessMetric(string userId, double distance)
+    {
+        UserId = userId;
+        DistanceKm = distance;
+        Checksum = CalculateChecksum(distance);  
+    }
+    
+    private static uint CalculateChecksum(double value)
+    {
+       
+        uint hash = 0;
+        byte[] bytes = BitConverter.GetBytes(value);
+        foreach (byte b in bytes)
+        {
+            hash = (hash << 5) - hash + b;  // djb2-like
+            hash = (hash << 5) + hash + b;  // Усиление
+        }
+        return hash;
+    }
+    
+    public bool IsValid() => Checksum == CalculateChecksum(DistanceKm);
+}
+
+public class FitnessMonitoringSystem
+{
+    private readonly List<FitnessMetric> _metrics = new();
+    private readonly ILogger<FitnessMonitoringSystem> _logger;
+    
+    public FitnessMonitoringSystem(ILogger<FitnessMonitoringSystem> logger)
+    {
+        _logger = logger;
+    }
+    
+    // Добавление записи с контролем
+    public bool AddMetric(string userId, double distanceKm)
+    {
+        var metric = new FitnessMetric(userId, distanceKm);
+        _metrics.Add(metric);
+        
+        if (metric.IsValid())
+        {
+            _logger.LogInformation("Добавлена валидная метрика: {UserId}, {Distance:F2} км", userId, distanceKm);
+            return true;
+        }
+        else
+        {
+            _logger.LogError("Недостоверная метрика отклонена: {UserId}, Checksum mismatch", userId);
+            return false;
+        }
+    }
+    
+    // Проверка всех записей
+    public int ValidateAll()
+    {
+        var invalidCount = _metrics.Count(m => !m.IsValid());
+        var validCount = _metrics.Count - invalidCount;
+        
+        _logger.LogInformation("Контроль завершен: {Valid}/{Total} валидных", validCount, _metrics.Count);
+        if (invalidCount > 0)
+            _logger.LogWarning("Обнаружено {Invalid} недостоверных записей", invalidCount);
+        
+        return invalidCount;
+    }
+    
+    // Статистика
+    public double GetTotalDistance() => _metrics.Where(m => m.IsValid()).Sum(m => m.DistanceKm);
+    
+    public void PrintAll()
+    {
+        foreach (var m in _metrics)
+        {
+            Console.WriteLine($"User: {m.UserId}, Distance: {m.DistanceKm:F2} км, Checksum: 0x{m.Checksum:X8}, Valid: {m.IsValid()}");
+        }
+    }
+}
+
+// Тестовый запуск (Console app)
+class Program
+{
+    static void Main()
+    {
+        using var loggerFactory = LoggerFactory.Create(builder => builder.AddConsole());
+        var system = new FitnessMonitoringSystem(loggerFactory.CreateLogger<FitnessMonitoringSystem>());
+        
+        // Тестовые данные (твои привычки: 6-7 км бег)
+        system.AddMetric("user_tula", 6.5);
+        system.AddMetric("user_tula", 7.2);
+        
+        // Поврежденная запись (изменить Distance нарушит checksum)
+        system.AddMetric("tampered_user", 5.0);
+        var last = system._metrics.Last();  // Hack для теста
+        last.DistanceKm = 999.0;  // Повреждение
+        
+        system.PrintAll();
+        int invalid = system.ValidateAll();
+        Console.WriteLine($"Общий пробег (валидный): {system.GetTotalDistance():F2} км");
+        Console.WriteLine($"Invalid records: {invalid}");
+    }
+}
